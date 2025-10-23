@@ -76,15 +76,6 @@ if uploaded_file:
                 help="Filtra los datos por uno o más partidos"
             )
             
-            # Filtro individual por partido para análisis específico
-            st.sidebar.divider()
-            st.sidebar.subheader("🔍 Análisis Específico")
-            partido_analisis = st.sidebar.selectbox(
-                "Selecciona un partido para análisis detallado:",
-                ["Ninguno"] + sorted(df["PARNOMBRE"].unique()),
-                help="Analiza un partido en profundidad"
-            )
-            
             # Aplicar filtros
             filtered_df = df.copy()
             if comunas:
