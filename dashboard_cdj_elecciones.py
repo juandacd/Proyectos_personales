@@ -95,6 +95,23 @@ if uploaded_files:
             # Normalizar caracteres especiales comunes
             df['PARNOMBRE'] = df['PARNOMBRE'].str.normalize('NFKD').str.encode('ascii', errors='ignore').str.decode('utf-8')
             
+            # Normalización específica de partidos (unificar variaciones)
+            def normalizar_partido(nombre):
+                nombre = str(nombre).upper().strip()
+                
+                # Reglas de normalización
+                if 'PRIMERO LOS JOVENES' in nombre or 'PRIMERO LOS JÓVENES' in nombre:
+                    return 'PRIMERO LOS JOVENES'
+                
+                # Puedes añadir más reglas aquí para otros partidos
+                # Ejemplo:
+                # if 'PARTIDO VERDE' in nombre:
+                #     return 'PARTIDO VERDE'
+                
+                return nombre
+
+            df['PARNOMBRE'] = df['PARNOMBRE'].apply(normalizar_partido)
+            
             # --- MÉTRICAS GENERALES ---
             col1, col2, col3, col4, col5 = st.columns(5)
             with col1:
