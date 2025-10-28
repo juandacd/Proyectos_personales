@@ -7,11 +7,18 @@ from plotly.subplots import make_subplots
 import numpy as np
 
 # --- CONFIGURACIÓN BÁSICA ---
+
 st.set_page_config(
     page_title="Análisis Elecciones Consejo de Juventud - Medellín", 
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# Logo en la esquina superior
+top_col1, top_col2 = st.columns([0.7,0.3])
+with top_col2:
+    st.image("https://static.wixstatic.com/media/41e914_336afe052f74494aa1010d21d86798ad~mv2.png/v1/fill/w_432,h_128,al_c,q_85,usm_0.66_1.00_0.01,enc_avif,quality_auto/logos.png", 
+             width=400)
 
 st.title("🗳️ Análisis Electoral - Consejo de Juventud Medellín")
 st.markdown("""
@@ -20,19 +27,55 @@ Explora la distribución geográfica de votos, identifica fortalezas por comuna 
 """)
 
 # --- CARGA DE DATOS ---
-uploaded_file = st.file_uploader("📂 Carga el archivo Excel con los datos de votos", type=["xlsx", "xls", "csv"])
+uploaded_files = st.file_uploader(
+    "📂 Carga uno o varios archivos Excel con los datos de votos de Antioquia", 
+    type=["xlsx", "xls", "csv"],
+    accept_multiple_files=True,
+    help="Puedes cargar múltiples archivos, uno por municipio"
+)
 
-if uploaded_file:
+if uploaded_files:
     try:
-        # Detectar tipo de archivo
-        if uploaded_file.name.endswith(".csv"):
-            df = pd.read_csv(uploaded_file)
-        else:
-            df = pd.read_excel(uploaded_file)
+        # Lista para almacenar todos los dataframes
+        dfs = []
+        
+        for uploaded_file in uploaded_files:
+            # Detectar tipo de archivo
+            if uploaded_file.name.endswith(".csv"):
+                # Intentar leer CSV con diferentes delimitadores y encodings
+                try:
+                    # Primero intentar con el delimitador automático
+                    temp_df = pd.read_csv(uploaded_file, sep=None, engine='python', encoding='utf-8')
+                except:
+                    try:
+                        # Intentar con latin-1
+                        uploaded_file.seek(0)  # Reiniciar el puntero del archivo
+                        temp_df = pd.read_csv(uploaded_file, sep=None, engine='python', encoding='latin-1')
+                    except:
+                        try:
+                            # Intentar con ISO-8859-1
+                            uploaded_file.seek(0)
+                            temp_df = pd.read_csv(uploaded_file, sep=None, engine='python', encoding='ISO-8859-1')
+                        except:
+                            try:
+                                # Último intento con delimitador explícito de coma
+                                uploaded_file.seek(0)
+                                temp_df = pd.read_csv(uploaded_file, delimiter=',', encoding='utf-8')
+                            except:
+                                # Si todo falla, intentar con punto y coma
+                                uploaded_file.seek(0)
+                                temp_df = pd.read_csv(uploaded_file, delimiter=';', encoding='utf-8')
+            else:
+                temp_df = pd.read_excel(uploaded_file)
+            
+            dfs.append(temp_df)
+        
+        # Concatenar todos los dataframes
+        df = pd.concat(dfs, ignore_index=True)
         
         # Normalización de nombres y limpieza
         df.columns = df.columns.str.strip().str.upper()
-        required_cols = {"PUESNOMBRE", "COMUNOMBRE", "PARNOMBRE", "VOTOS"}
+        required_cols = {"PUESNOMBRE", "COMUNOMBRE", "PARNOMBRE", "VOTOS", "MUNNOMBRE"} 
         
         if not required_cols.issubset(df.columns):
             st.error(f"❌ El archivo debe contener las columnas: {', '.join(required_cols)}")
@@ -43,22 +86,40 @@ if uploaded_file:
             df['COMUNOMBRE'] = df['COMUNOMBRE'].str.strip()
             df['PARNOMBRE'] = df['PARNOMBRE'].str.strip()
             df['PUESNOMBRE'] = df['PUESNOMBRE'].str.strip()
+            df['MUNNOMBRE'] = df['MUNNOMBRE'].str.strip()
+
+            # Normalizar nombres de partidos (convertir a mayúsculas y limpiar espacios extra)
+            df['PARNOMBRE'] = df['PARNOMBRE'].str.upper().str.strip()
+            # Eliminar espacios múltiples entre palabras
+            df['PARNOMBRE'] = df['PARNOMBRE'].str.replace(r'\s+', ' ', regex=True)
+            # Normalizar caracteres especiales comunes
+            df['PARNOMBRE'] = df['PARNOMBRE'].str.normalize('NFKD').str.encode('ascii', errors='ignore').str.decode('utf-8')
             
             # --- MÉTRICAS GENERALES ---
-            col1, col2, col3, col4 = st.columns(4)
+            col1, col2, col3, col4, col5 = st.columns(5)
             with col1:
                 st.metric("Total Votos", f"{df['VOTOS'].sum():,.0f}")
             with col2:
-                st.metric("Partidos", df['PARNOMBRE'].nunique())
+                st.metric("Municipios", df['MUNNOMBRE'].nunique())
             with col3:
-                st.metric("Comunas", df['COMUNOMBRE'].nunique())
+                st.metric("Partidos", df['PARNOMBRE'].nunique())
             with col4:
+                st.metric("Comunas", df['COMUNOMBRE'].nunique())
+            with col5:
                 st.metric("Puestos de Votación", df['PUESNOMBRE'].nunique())
             
             st.divider()
             
             # --- FILTROS EN SIDEBAR ---
             st.sidebar.header("🎚️ Filtros de Análisis")
+
+            # Filtro por municipio
+            municipios_disponibles = sorted(df["MUNNOMBRE"].unique())
+            municipios = st.sidebar.multiselect(
+                "Selecciona municipio(s):", 
+                municipios_disponibles,
+                help="Filtra los datos por uno o más municipios de Antioquia"
+            )
             
             # Filtro por comuna
             comunas_disponibles = sorted(df["COMUNOMBRE"].unique())
@@ -78,6 +139,8 @@ if uploaded_file:
             
             # Aplicar filtros
             filtered_df = df.copy()
+            if municipios:
+                filtered_df = filtered_df[filtered_df["MUNNOMBRE"].isin(municipios)]
             if comunas:
                 filtered_df = filtered_df[filtered_df["COMUNOMBRE"].isin(comunas)]
             if partidos:
@@ -88,8 +151,9 @@ if uploaded_file:
                 st.warning("⚠️ No hay datos con los filtros seleccionados. Ajusta los filtros.")
             else:
                 # --- TABS PARA ORGANIZAR ANÁLISIS ---
-                tab1, tab2, tab3, tab4, tab5 = st.tabs([
-                    "📊 Resumen General", 
+                tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+                    "📊 Resumen General",
+                    "🏘️ Análisis por Municipio",
                     "🗺️ Análisis por Comuna", 
                     "🏆 Influencia de Partidos",
                     "🏫 Puestos de Votación",
@@ -140,9 +204,94 @@ if uploaded_file:
                         )
                         fig2.update_traces(textposition='inside', textinfo='percent+label')
                         st.plotly_chart(fig2, use_container_width=True)
+                        
+                    # Después de col2 en tab1
+                    st.divider()
+
+                    # Análisis por municipio
+                    st.subheader("🏘️ Participación por Municipio")
+
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        votos_municipio = filtered_df.groupby("MUNNOMBRE", as_index=False)["VOTOS"].sum().sort_values("VOTOS", ascending=False)
+                        
+                        fig_mun = px.bar(
+                            votos_municipio,
+                            x="MUNNOMBRE",
+                            y="VOTOS",
+                            title="Total de Votos por Municipio",
+                            color="VOTOS",
+                            color_continuous_scale="Viridis"
+                        )
+                        fig_mun.update_traces(texttemplate='%{y:,.0f}', textposition='outside')
+                        fig_mun.update_layout(xaxis_tickangle=-45, xaxis_title="Municipio", yaxis_title="Votos")
+                        st.plotly_chart(fig_mun, use_container_width=True)
+
+                    with col2:
+                        st.subheader("Top Municipios")
+                        top_municipios = votos_municipio.head(10)
+                        st.dataframe(
+                            top_municipios.rename(columns={
+                                'MUNNOMBRE': 'Municipio',
+                                'VOTOS': 'Votos'
+                            }),
+                            hide_index=True,
+                            use_container_width=True
+                        )
                 
-                # ============ TAB 2: ANÁLISIS POR COMUNA ============
+                
+                # ============ TAB 2: ANÁLISIS POR MUNICIPIO ============
                 with tab2:
+                    st.header("🏘️ Análisis Comparativo por Municipio")
+                    
+                    # Votos por municipio y partido
+                    votos_mun_partido = filtered_df.groupby(["MUNNOMBRE", "PARNOMBRE"], as_index=False)["VOTOS"].sum()
+                    
+                    col1, col2 = st.columns([2, 1])
+                    
+                    with col1:
+                        st.subheader("Distribución de Votos por Partido en cada Municipio")
+                        fig_mun_partido = px.bar(
+                            votos_mun_partido,
+                            x="MUNNOMBRE",
+                            y="VOTOS",
+                            color="PARNOMBRE",
+                            title="Votos por Partido y Municipio",
+                            barmode="group"
+                        )
+                        fig_mun_partido.update_layout(xaxis_tickangle=-45, xaxis_title="Municipio", yaxis_title="Votos")
+                        st.plotly_chart(fig_mun_partido, use_container_width=True)
+                    
+                    with col2:
+                        st.subheader("Estadísticas por Municipio")
+                        stats_municipio = filtered_df.groupby("MUNNOMBRE").agg({
+                            'VOTOS': 'sum',
+                            'PARNOMBRE': 'nunique',
+                            'COMUNOMBRE': 'nunique',
+                            'PUESNOMBRE': 'nunique'
+                        }).reset_index()
+                        
+                        stats_municipio.columns = ['Municipio', 'Total Votos', 'Partidos', 'Comunas', 'Puestos']
+                        stats_municipio = stats_municipio.sort_values('Total Votos', ascending=False)
+                        
+                        st.dataframe(stats_municipio, hide_index=True, use_container_width=True)
+                    
+                    # Heatmap municipio vs partido
+                    st.subheader("🔥 Mapa de Calor: Influencia por Municipio")
+                    pivot_mun = votos_mun_partido.pivot(index='PARNOMBRE', columns='MUNNOMBRE', values='VOTOS').fillna(0)
+                    
+                    fig_heat_mun = px.imshow(
+                        pivot_mun,
+                        labels=dict(x="Municipio", y="Partido", color="Votos"),
+                        title="Concentración de Votos por Partido y Municipio",
+                        color_continuous_scale="RdYlBu_r",
+                        aspect="auto"
+                    )
+                    st.plotly_chart(fig_heat_mun, use_container_width=True)
+                    
+                # ============ TAB 3: ANÁLISIS POR COMUNA ============
+                with tab3:
                     st.header("🗺️ Análisis Geográfico por Comuna")
                     
                     # Votos por comuna
@@ -204,8 +353,8 @@ if uploaded_file:
                     )
                     st.plotly_chart(fig5, use_container_width=True)
                 
-                # ============ TAB 3: INFLUENCIA DE PARTIDOS ============
-                with tab3:
+                # ============ TAB 4: INFLUENCIA DE PARTIDOS ============
+                with tab4:
                     st.header("🏆 Análisis de Influencia por Partido")
                     
                     # Calcular métricas de influencia
@@ -280,8 +429,8 @@ if uploaded_file:
                         fig7.update_layout(showlegend=False)
                         st.plotly_chart(fig7, use_container_width=True)
                 
-                # ============ TAB 4: PUESTOS DE VOTACIÓN ============
-                with tab4:
+                # ============ TAB 5: PUESTOS DE VOTACIÓN ============
+                with tab5:
                     st.header("🏫 Análisis por Puesto de Votación")
                     
                     # Top puestos con más participación
@@ -339,8 +488,8 @@ if uploaded_file:
                         fig9.update_layout(xaxis_tickangle=-45)
                         st.plotly_chart(fig9, use_container_width=True)
                 
-                # ============ TAB 5: ANÁLISIS AVANZADO ============
-                with tab5:
+                # ============ TAB 6: ANÁLISIS AVANZADO ============
+                with tab6:
                     st.header("📈 Análisis Avanzado y Tendencias")
                     
                     col1, col2 = st.columns(2)
